@@ -60,9 +60,12 @@ run(){ # $1=Repo $2=extra args
 }
 rc(){ cat "$T/rc"; }
 out(){ cat "$T/out"; }
+has(){ git -C "$T/$1.git" show "chore/ci-workflows:$2" >/dev/null 2>&1; }
 
 mkrepo test-cli 0
 mkrepo live-cli 1
+mkrepo plain-cli 0
+mkrepo nolive-cli 0
 mkgh
 
 # 1: Dry-Run aendert nichts am Remote und legt kein Issue an
@@ -73,12 +76,13 @@ run test-cli --dry-run
   && [ -z "$(git -C "$T/test-cli.git" branch --list 'chore/*')" ] \
   && ok "Dry-Run: Plan ohne Push und ohne PR" || nok "Dry-Run: Plan ohne Push und ohne PR ($(out))"
 
-# 2: ohne Live-Smoke-Skript kommt nur ci.yml ins Repo
+# 2: beide Workflows und das Melde-Skript kommen per PR ins Repo
 run test-cli ""
 [ "$(rc)" = 0 ] && grep -q "pr create" "$T/gh.log" \
-  && git -C "$T/test-cli.git" show "chore/ci-workflows:.github/workflows/ci.yml" >/dev/null 2>&1 \
-  && ! git -C "$T/test-cli.git" show "chore/ci-workflows:.github/workflows/live-smoke.yml" >/dev/null 2>&1 \
-  && ok "ci.yml per PR, kein Live-Smoke ohne Skript" || nok "ci.yml per PR, kein Live-Smoke ohne Skript"
+  && has test-cli ".github/workflows/ci.yml" \
+  && has test-cli ".github/workflows/live-smoke.yml" \
+  && has test-cli "scripts/live_smoke_report.py" \
+  && ok "beide Workflows und Melde-Skript per PR" || nok "beide Workflows und Melde-Skript per PR"
 
 # 3: zweiter Lauf erzeugt keinen zweiten PR
 : > "$T/gh.log"
@@ -87,28 +91,27 @@ run test-cli ""
   && [ "$(grep -c 'pr create' "$T/gh.log")" = 0 ] \
   && ok "zweiter Lauf: kein zweiter PR" || nok "zweiter Lauf: kein zweiter PR ($(out))"
 
-# 4: mit Live-Smoke-Skript kommen beide Workflows, das Skript und der Badge
+# 4: mit Live-Smoke-Skript kommt der Badge ins README
 run live-cli ""
 [ "$(rc)" = 0 ] \
-  && git -C "$T/live-cli.git" show "chore/ci-workflows:.github/workflows/live-smoke.yml" >/dev/null 2>&1 \
-  && git -C "$T/live-cli.git" show "chore/ci-workflows:scripts/live_smoke_report.py" >/dev/null 2>&1 \
+  && has live-cli ".github/workflows/live-smoke.yml" \
   && git -C "$T/live-cli.git" show "chore/ci-workflows:README.md" | grep -q "live-smoke.yml/badge.svg" \
-  && ok "Live-Smoke-Repo: beide Workflows, Skript und Badge" || nok "Live-Smoke-Repo: beide Workflows, Skript und Badge"
+  && ok "Live-Smoke-Repo: Workflows, Skript und Badge" || nok "Live-Smoke-Repo: Workflows, Skript und Badge"
 
 # 5: Badge steht genau einmal im README
 N=$(git -C "$T/live-cli.git" show "chore/ci-workflows:README.md" | grep -c "live-smoke.yml/badge.svg")
 [ "$N" = 1 ] && ok "Badge genau einmal" || nok "Badge genau einmal ($N)"
 
-# 6: Repo ohne Smoke bekommt keinen Badge
-run test-cli ""
-git -C "$T/test-cli.git" show "chore/ci-workflows:README.md" | grep -q "live-smoke.yml/badge.svg" \
+# 6: Repo ohne Smoke-Skript bekommt keinen Badge
+run plain-cli ""
+git -C "$T/plain-cli.git" show "chore/ci-workflows:README.md" | grep -q "live-smoke.yml/badge.svg" \
   && nok "kein Badge ohne Live-Smoke" || ok "kein Badge ohne Live-Smoke"
 
-# 7: --with-live-smoke erzwingt den Live-Smoke auch ohne Skript
-mkrepo force-cli 0
-run force-cli "--with-live-smoke"
-git -C "$T/force-cli.git" show "chore/ci-workflows:.github/workflows/live-smoke.yml" >/dev/null 2>&1 \
-  && ok "--with-live-smoke erzwingt live-smoke.yml" || nok "--with-live-smoke erzwingt live-smoke.yml"
+# 7: --no-live-smoke laesst den Live-Smoke weg
+run nolive-cli "--no-live-smoke"
+[ "$(rc)" = 0 ] && has nolive-cli ".github/workflows/ci.yml" \
+  && ! has nolive-cli ".github/workflows/live-smoke.yml" \
+  && ok "--no-live-smoke ohne live-smoke.yml" || nok "--no-live-smoke ohne live-smoke.yml"
 
 # 8: ohne --repo und ohne BACKFILL_REPOS kommt nichts und Exit 2
 "$H" > "$T/out" 2> "$T/err"; R=$?

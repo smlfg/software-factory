@@ -19,8 +19,9 @@ Badge ist das erste Vertrauenssignal fuer fremde Nutzer; ein stilles Verrotten
    Issue, statt neue zu eroeffnen. Der Body enthaelt die Ausgabe des Smokes und
    den Diff zur letzten gruenen Antwort.
 
-Fehlt `tests/live/live_smoke.py`, endet der Lauf rot, aber ohne Issue: das ist
-ein Aufbau-Fehler, kein Website-Bruch.
+Fehlt `tests/live/live_smoke.py`, endet der Lauf grün mit dem Hinweis
+„Live-Smoke übersprungen“: das ist ein Aufbau-Fehler, kein Website-Bruch, also
+gibt es kein Issue. Der Badge wird erst gesetzt, wenn es den Smoke auch gibt.
 
 ## Was das Repo beitragen muss
 

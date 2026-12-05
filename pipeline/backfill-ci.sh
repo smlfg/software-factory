@@ -21,7 +21,7 @@
 #   BACKFILL_WORKDIR         Arbeitsverzeichnis (Default: mktemp -d)
 #   BACKFILL_BRANCH          Branch (Default: chore/ci-workflows)
 #   BACKFILL_BASE            Zielbranch (Default: Default-Branch des Repos)
-#   BACKFILL_LIVE_SMOKE      1 = live-smoke.yml auch ohne tests/live/live_smoke.py
+#   BACKFILL_NO_LIVE_SMOKE   1 = live-smoke.yml nicht einspielen
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 FACTORY=$(cd "$HERE/.." && pwd)
@@ -33,7 +33,7 @@ BRANCH=${BACKFILL_BRANCH:-chore/ci-workflows}
 BASE=${BACKFILL_BASE:-}
 CLONE_TEMPLATE=${BACKFILL_CLONE_TEMPLATE:-}
 WORKDIR=${BACKFILL_WORKDIR:-}
-FORCE_LIVE=${BACKFILL_LIVE_SMOKE:-0}
+NO_LIVE=${BACKFILL_NO_LIVE_SMOKE:-0}
 DRY=0
 ALL=0
 NO_BADGE=0
@@ -47,7 +47,7 @@ backfill-ci.sh - ci.yml und live-smoke.yml in bestehende Werkzeug-Repos einspiel
   --all                alle *-cli- und *-mcp-Repos der Org (Default: smlfg)
   --repo NAME          Repo (mehrfach moeglich)
   --org NAME           Org (Default: smlfg)
-  --with-live-smoke    live-smoke.yml auch ohne tests/live/live_smoke.py
+  --no-live-smoke      live-smoke.yml nicht einspielen
   --no-badge           kein live-smoke-Badge ins README
   -h, --help           diese Hilfe
 USAGE
@@ -59,7 +59,7 @@ while [ $# -gt 0 ]; do
     --all) ALL=1 ;;
     --repo) shift; REPOS+=("$1") ;;
     --org) shift; ORG="$1" ;;
-    --with-live-smoke) FORCE_LIVE=1 ;;
+    --no-live-smoke) NO_LIVE=1 ;;
     --no-badge) NO_BADGE=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "backfill-ci: unbekanntes Argument: $1" >&2; usage >&2; exit 2 ;;
@@ -122,20 +122,22 @@ one_repo(){
   cp "$TEMPLATE_DIR/.github/workflows/ci.yml" "$clone/.github/workflows/ci.yml"
   changed="ci.yml"
 
-  local live=0
-  if [ -f "$clone/tests/live/live_smoke.py" ] || [ "$FORCE_LIVE" = 1 ]; then
+  local live=0 smoke=0
+  if [ "$NO_LIVE" != 1 ]; then
     live=1
     cp "$TEMPLATE_DIR/.github/workflows/live-smoke.yml" "$clone/.github/workflows/live-smoke.yml"
     mkdir -p "$clone/scripts"
     cp "$TEMPLATE_DIR/scripts/live_smoke_report.py" "$clone/scripts/live_smoke_report.py"
     changed="$changed live-smoke.yml live_smoke_report.py"
-    if [ "$NO_BADGE" != 1 ] && [ -f "$clone/README.md" ] \
+    if [ -f "$clone/tests/live/live_smoke.py" ]; then smoke=1; fi
+    if [ "$NO_BADGE" != 1 ] && [ "$smoke" = 1 ] && [ -f "$clone/README.md" ] \
        && ! grep -q "live-smoke.yml/badge.svg" "$clone/README.md"; then
       insert_badge "$clone/README.md" "$(badge_line "$repo")"
       changed="$changed badge"
     fi
-  else
-    changed="$changed (kein Live-Smoke: tests/live/live_smoke.py fehlt)"
+    if [ "$smoke" != 1 ]; then
+      changed="$changed (kein Badge: tests/live/live_smoke.py fehlt)"
+    fi
   fi
 
   if [ -z "$("$GIT" -C "$clone" status --porcelain)" ]; then
@@ -164,10 +166,12 @@ one_repo(){
     FAIL=$((FAIL+1)); return
   fi
   local body
+  body=$(printf 'Nachrueckung aus der Fabrik (software-factory):\n\n- .github/workflows/ci.yml: pytest plus UX-/MCP-Gate gegen den Fake-Server')
   if [ "$live" = 1 ]; then
-    body=$(printf 'Nachrueckung aus der Fabrik (software-factory):\n\n- .github/workflows/ci.yml: pytest plus UX-/MCP-Gate gegen den Fake-Server\n- .github/workflows/live-smoke.yml: taeglicher Live-Smoke, nur lesend\n- scripts/live_smoke_report.py: meldet einen roten Smoke als genau ein Issue\n- README: Badge live-smoke')
-  else
-    body=$(printf 'Nachrueckung aus der Fabrik (software-factory):\n\n- .github/workflows/ci.yml: pytest plus UX-/MCP-Gate gegen den Fake-Server\n\nDer Live-Smoke fehlt noch: tests/live/live_smoke.py (nur lesende Aufrufe) nachreichen, dann .github/workflows/live-smoke.yml und der Badge nachziehen.')
+    body="$body$(printf '\n- .github/workflows/live-smoke.yml: taeglicher Live-Smoke, nur lesend\n- scripts/live_smoke_report.py: meldet einen roten Smoke als genau ein Issue')"
+  fi
+  if [ "$live" = 1 ] && [ "$smoke" != 1 ]; then
+    body="$body$(printf '\n\nNoch offen: tests/live/live_smoke.py (nur lesende Aufrufe) nachreichen. Bis dahin ueberspringt der Workflow den Smoke und der Badge fehlt.')"
   fi
   if ! "$GH" pr create --repo "$ORG/$repo" --base "$base" --head "$BRANCH" \
         --title "chore(ci): CI und Live-Smoke nachruecken" --body "$body" >/dev/null; then
@@ -188,5 +192,9 @@ for repo in $REPOS_FOUND; do
 done
 
 note ""
-note "backfill-ci: $DONE Repo(s) mit PR, $SKIP unveraendert, $FAIL Fehler"
+if [ "$DRY" = 1 ]; then
+  note "backfill-ci: $DONE Repo(s) geplant (Dry-Run), $SKIP unveraendert, $FAIL Fehler"
+else
+  note "backfill-ci: $DONE Repo(s) mit PR, $SKIP unveraendert, $FAIL Fehler"
+fi
 [ "$FAIL" = 0 ]
