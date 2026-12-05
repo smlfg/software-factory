@@ -29,7 +29,7 @@ Thema (topics/, NEXT20.md)
 [6] Pflicht-QA (find -> file: pipx, live lesend, Filter, Terminal)
         |
         v
-[7] Push + About/Topics + Meldung an Samuel + LOG.md + runs/runs.csv
+[7] Push (erst wenn ci.yml grün) + About/Topics + Meldung + LOG.md + runs.csv
         |
         v
 [M1] MCP-Zuschnitt: eigenes Repo <name>-mcp, CLI als Abhängigkeit
@@ -113,8 +113,8 @@ Alle Formular- und Request-Schritte der schreibenden Aktion werden live erkundet
 | Feld | Inhalt |
 |---|---|
 | Eingabe | Build aus Schritt 5, echte Website, Testkonto |
-| Ausgabe (Dateien) | `docs/QA.md` mit Befund je Prüfung, Issues für offene Punkte |
-| Gate | Eigene Iteration nach find -> file (nicht fixen): frische `pipx`-Installation, Live-Aufrufe nur lesend, semantische Checks (jeder Filter über alle Treffer), Bedienbarkeit im echten Terminal. Jeder FAIL ist als Issue oder Fix belegt. |
+| Ausgabe (Dateien) | `docs/QA.md` mit Befund je Prüfung, Issues für offene Punkte, `tests/live/live_smoke.py` mit den lesenden Live-Aufrufen (Vertrag: [template/LIVE-SMOKE.md](template/LIVE-SMOKE.md)) |
+| Gate | Eigene Iteration nach find -> file (nicht fixen): frische `pipx`-Installation, Live-Aufrufe nur lesend, semantische Checks (jeder Filter über alle Treffer), Bedienbarkeit im echten Terminal. Jeder FAIL ist als Issue oder Fix belegt. Die lesenden Aufrufe werden als `tests/live/live_smoke.py` festgehalten, damit der tägliche Live-Smoke sie wiederholt. |
 | Worker | opencode (Durchführung), Samuel (Gegenprobe am Terminal) |
 
 ## Schritt 7: Veröffentlichen und melden
@@ -122,9 +122,38 @@ Alle Formular- und Request-Schritte der schreibenden Aktion werden live erkundet
 | Feld | Inhalt |
 |---|---|
 | Eingabe | Build und QA aus Schritt 5 und 6 |
-| Ausgabe (Dateien) | öffentliches Repo mit About/Topics, Meldung an Samuel, `LOG.md`, Zeile in `runs/runs.csv` |
-| Gate | Repo public, About und Topics gesetzt; Meldung enthält was gebaut wurde, Schnellstart und offene Punkte; `LOG.md` und `runs.csv` aktualisiert |
+| Ausgabe (Dateien) | öffentliches Repo mit About/Topics, Meldung an Samuel, `LOG.md`, Zeile in `runs/runs.csv`, `.github/workflows/ci.yml`, `.github/workflows/live-smoke.yml`, `scripts/live_smoke_report.py`, Badge im README |
+| Gate | Repo public, About und Topics gesetzt; Meldung enthält was gebaut wurde, Schnellstart und offene Punkte; `LOG.md` und `runs.csv` aktualisiert; **erst pushen, wenn `ci.yml` auf GitHub grün ist** (kein roter pytest auf dem Default-Branch); `live-smoke.yml` liegt im Repo, `tests/live/live_smoke.py` existiert, Badge steht im README |
 | Worker | tägliche Routine (Grok Bot orchestriert: Push, Meldung), opencode (Texte, LOG-/runs-Einträge) |
+
+## CI und Live-Smoke
+
+Die Gates aus Schritt 5 laufen nur während des Baus auf der VM. Zwei Workflows sorgen dafür, dass ein roter Push und ein still verrottetes Werkzeug auffallen:
+
+| Datei | Wann | Was |
+|---|---|---|
+| `template/.github/workflows/ci.yml` | bei jedem Push und PR | `pip install -e ".[dev]"`, `pytest -q`, UX-Gate und bei MCP-Repos das MCP-Gate gegen den Fake-Server. Ohne Netz, deterministisch. |
+| `template/.github/workflows/live-smoke.yml` | täglich per `schedule`, dazu `workflow_dispatch` | die lesenden Aufrufe aus Schritt 6 gegen die echte Website. Nur lesend, ohne Login oder mit Testkonto aus den Repo-Secrets. |
+
+Ein neues Werkzeug erbt beide Dateien und `scripts/live_smoke_report.py` aus `template/`. Das Werkzeug liefert dazu `tests/live/live_smoke.py`; den Vertrag dazu steht in [template/LIVE-SMOKE.md](template/LIVE-SMOKE.md).
+
+Ist der Smoke rot, legt `scripts/live_smoke_report.py` genau ein offenes Issue `live-smoke kaputt: <datum>` an. Weitere rote Läufe kommentieren dasselbe Issue, statt neue zu eröffnen (kein Issue-Spam). Der Body enthält die Ausgabe des Smokes und den Diff zur letzten grünen Antwort.
+
+Bestehende Repos bekommen die Dateien per PR nachgereicht:
+
+```bash
+pipeline/backfill-ci.sh --dry-run          # Plan, kein Push
+pipeline/backfill-ci.sh --repo bafoeg-cli  # ein Repo
+pipeline/backfill-ci.sh --all               # alle *-cli und *-mcp
+```
+
+Das Skript ist idempotent: Repos mit denselben Dateien und offene PRs auf dem Branch werden übersprungen.
+
+Der Badge im README macht den Zustand sichtbar:
+
+```markdown
+[![live-smoke](https://github.com/smlfg/<repo>/actions/workflows/live-smoke.yml/badge.svg)](https://github.com/smlfg/<repo>/actions/workflows/live-smoke.yml)
+```
 
 ## MCP-Strang (Schritte M1-M4)
 
