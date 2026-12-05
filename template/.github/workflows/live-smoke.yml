@@ -1,0 +1,80 @@
+name: live-smoke
+
+# Täglicher Live-Smoke gegen die echte Website. Fuehrt nur lesende Aufrufe aus
+# (Schritt 6 der QA), ohne Login oder mit Testkonto aus den Repo-Secrets.
+# Ist der Smoke rot, meldet scripts/live_smoke_report.py genau ein Issue.
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Warum wird der Smoke von Hand gestartet?"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: live-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Live-Smoke (nur lesend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installation
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Smoke-Skript vorhanden?
+        # Fehlt der Smoke, ist das ein Aufbau-Fehler und kein Website-Bruch:
+        # der Lauf endet rot, aber ohne Issue.
+        run: test -f tests/live/live_smoke.py
+      - name: letzte gruene Antwort holen
+        id: lastgreen
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/last-green.txt
+          key: live-smoke-last-green-${{ github.run_number }}
+          restore-keys: |
+            live-smoke-last-green-
+      - name: Live-Smoke (nur lesend)
+        id: smoke
+        env:
+          LIVE_SMOKE_USERNAME: ${{ secrets.LIVE_SMOKE_USERNAME }}
+          LIVE_SMOKE_PASSWORD: ${{ secrets.LIVE_SMOKE_PASSWORD }}
+          LIVE_SMOKE_TOKEN: ${{ secrets.LIVE_SMOKE_TOKEN }}
+          LIVE_SMOKE_BASE_URL: ${{ vars.LIVE_SMOKE_BASE_URL }}
+        run: |
+          set +e
+          python tests/live/live_smoke.py 2>&1 | tee "${{ runner.temp }}/live-smoke.txt"
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+      - name: gruen -> Snapshot der letzten Antwort sichern
+        if: steps.smoke.outputs.exit == '0'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/live-smoke.txt
+          key: live-smoke-last-green-${{ github.run_number }}
+      - name: rot -> Issue anlegen oder kommentieren
+        if: steps.smoke.outputs.exit != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/live_smoke_report.py \
+            --output "${{ runner.temp }}/live-smoke.txt" \
+            --last-green "${{ runner.temp }}/last-green.txt" \
+            --exit-code "${{ steps.smoke.outputs.exit }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - name: rot -> Lauf als fehlgeschlagen markieren
+        if: steps.smoke.outputs.exit != '0'
+        run: exit 1

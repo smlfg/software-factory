@@ -1,0 +1,70 @@
+name: ci
+
+# CI für ein smlfg-Werkzeug: pytest plus die Gates gegen den Fake-Server.
+# Ohne diesen Lauf merkt niemand, dass ein Push rot ist: die Gates laufen nur
+# waehrend des Baus auf der VM, ein Push danach nicht mehr.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Installation
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Browser fuer Playwright (falls die dev-Extras sie brauchen)
+        continue-on-error: true
+        run: python -m playwright install --with-deps chromium
+      - name: Tests
+        run: python -m pytest -q
+
+  gates:
+    name: UX-Gate und MCP-Gate (Fake-Server, ohne Netz)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Installation
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: UX-Gate (UX00-UX09, Fake-Server)
+        if: hashFiles('tests/harness/ux_check.py') != ''
+        run: python tests/harness/ux_check.py . --report ux-report.md
+      - name: MCP-Gate (MCP00-MCP08, nur MCP-Repos)
+        if: hashFiles('tests/harness/mcp_check.py') != '' && hashFiles('docs/MCP.md') != ''
+        run: python tests/harness/mcp_check.py . --report mcp-report.md
+      - name: Berichte hochladen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-reports
+          path: |
+            ux-report.md
+            mcp-report.md
+          if-no-files-found: ignore
