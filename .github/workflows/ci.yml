@@ -1,0 +1,35 @@
+name: ci
+
+# CI der Fabrik selbst: Harness (UX-/MCP-Gate) und die Shell-Tests.
+# Ohne diesen Lauf faellt ein roter pytest-Push hier niemandem auf.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest und Shell-Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Python-Tests
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+          python -m pytest -q harness template/tests
+      - name: Shell-Tests (ohne Netz)
+        run: |
+          bash pipeline/tests/test_health.sh
+          bash pipeline/tests/test_backfill.sh
